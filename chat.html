@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ChittiBabu — Daily Assistant</title>
+<meta name="description" content="ChittiBabu — a personal daily-work assistant powered by Claude, running entirely in your browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600;8..60,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="chat.css">
+</head>
+<body class="chat-body">
+
+<div class="grain"></div>
+
+<div class="app" id="app">
+
+  <!-- ==================== SIDEBAR ==================== -->
+  <aside class="side" id="side">
+    <div class="side-top">
+      <a class="side-mark" href="index.html" title="Back to portfolio">
+        CB<span class="side-mark-dot">·</span>
+      </a>
+      <button class="icon-btn" id="side-toggle" type="button" aria-label="Collapse sidebar" title="Collapse sidebar">‹</button>
+    </div>
+    <p class="side-tagline">daily assistant</p>
+
+    <nav class="side-tabs" role="tablist">
+      <button class="side-tab is-active" data-panel="panel-today" type="button" role="tab">Today</button>
+      <button class="side-tab" data-panel="panel-tasks" type="button" role="tab">Tasks</button>
+      <button class="side-tab" data-panel="panel-notes" type="button" role="tab">Notes</button>
+    </nav>
+
+    <div class="side-panels">
+
+      <!-- TODAY -->
+      <section class="side-panel is-active" id="panel-today">
+        <p class="panel-label" id="today-date">—</p>
+        <div class="today-block">
+          <p class="panel-sub">Up next</p>
+          <ul class="mini-list" id="today-list"></ul>
+        </div>
+        <div class="today-block">
+          <p class="panel-sub">Recent notes</p>
+          <ul class="mini-list" id="today-notes"></ul>
+        </div>
+        <button class="btn btn-ghost btn-block" id="btn-plan" type="button">Draft my day</button>
+      </section>
+
+      <!-- TASKS -->
+      <section class="side-panel" id="panel-tasks">
+        <form class="task-form" id="task-form">
+          <input type="text" id="task-input" placeholder="Add a task…" autocomplete="off">
+          <button class="icon-btn" type="submit" aria-label="Add task">+</button>
+        </form>
+        <p class="panel-hint">Say <code>add task: email professor</code> in chat, or type it here.</p>
+        <ul class="task-list" id="task-list"></ul>
+        <button class="link-btn" id="btn-clear-done" type="button">Clear completed</button>
+      </section>
+
+      <!-- NOTES -->
+      <section class="side-panel" id="panel-notes">
+        <form class="task-form" id="note-form">
+          <input type="text" id="note-input" placeholder="Jot a note…" autocomplete="off">
+          <button class="icon-btn" type="submit" aria-label="Add note">+</button>
+        </form>
+        <ul class="note-list" id="note-list"></ul>
+      </section>
+
+    </div>
+
+    <div class="side-foot">
+      <button class="side-btn" id="btn-settings" type="button">
+        <span>Settings</span><span class="side-btn-meta" id="model-badge">no key</span>
+      </button>
+      <a class="side-btn" href="index.html"><span>← Portfolio</span></a>
+    </div>
+  </aside>
+
+  <!-- ==================== MAIN ==================== -->
+  <main class="main">
+    <header class="main-head">
+      <button class="icon-btn head-menu" id="head-menu" type="button" aria-label="Menu">☰</button>
+      <div class="main-head-text">
+        <h1>ChittiBabu</h1>
+        <p id="head-status">Add your Claude API key to begin</p>
+      </div>
+      <div class="main-head-actions">
+        <button class="icon-btn" id="btn-new" type="button" title="New conversation" aria-label="New conversation">＋</button>
+        <button class="icon-btn" id="btn-settings-2" type="button" title="Settings" aria-label="Settings">⚙</button>
+      </div>
+    </header>
+
+    <div class="stream" id="stream" aria-live="polite"></div>
+
+    <div class="composer-wrap">
+      <div class="quick-row" id="quick-row">
+        <button class="chip" data-fill="/plan">Plan my day</button>
+        <button class="chip" data-fill="What should I focus on first today?">What first?</button>
+        <button class="chip" data-fill="/task ">Add task</button>
+        <button class="chip" data-fill="/note ">Note</button>
+      </div>
+      <form class="composer" id="composer">
+        <textarea id="input" rows="1" placeholder="Ask anything, or /task, /note, /plan, /help" autocomplete="off"></textarea>
+        <button class="send-btn" id="send" type="submit" aria-label="Send">↑</button>
+      </form>
+      <p class="composer-note">
+        Your key stays in this browser — stored in <code>localStorage</code> and sent only to your chosen provider. Press <kbd>Enter</kbd> to send, <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line.
+      </p>
+    </div>
+  </main>
+</div>
+
+<!-- ==================== SETTINGS ==================== -->
+<div class="sheet-scrim" id="sheet-scrim" hidden></div>
+<div class="sheet" id="sheet" hidden aria-modal="true" role="dialog" aria-label="Settings">
+  <div class="sheet-head">
+    <h2>Settings</h2>
+    <button class="icon-btn" id="sheet-close" type="button" aria-label="Close">✕</button>
+  </div>
+
+  <div class="sheet-body">
+    <div class="field">
+      <span class="field-label">Provider</span>
+      <div class="provider-row" id="provider-row">
+        <button class="provider-btn" data-provider="anthropic" type="button">Claude</button>
+        <button class="provider-btn" data-provider="xai" type="button">Grok</button>
+        <button class="provider-btn" data-provider="groq" type="button">Groq</button>
+      </div>
+      <span class="field-hint">Pick one, add your own key for it, then “Load models”. You can keep a key for each and switch whenever. <strong>Grok</strong> is xAI’s model; <strong>Groq</strong> is a separate service that runs open models fast — the keys aren’t interchangeable.</span>
+    </div>
+
+    <label class="field">
+      <span class="field-label" id="key-label">Claude API key</span>
+      <div class="field-row">
+        <input type="password" id="key-input" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+        <button class="icon-btn" id="key-reveal" type="button" aria-label="Show key">👁</button>
+      </div>
+      <span class="field-hint">
+        <a class="key-link" id="key-link" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Get a Claude API key ↗</a>
+        — created on your own account at <span id="key-host">console.anthropic.com</span>. Stored in this browser only.
+      </span>
+      <span class="field-warning" id="key-warning" hidden></span>
+    </label>
+
+    <label class="field">
+      <span class="field-label">Model</span>
+      <div class="field-row">
+        <select id="model-select">
+          <option value="">— click “Load models” —</option>
+        </select>
+        <button class="icon-btn" id="btn-load-models" type="button" title="Load models" aria-label="Load models">⟳</button>
+      </div>
+      <input type="text" id="model-custom" class="field-custom" placeholder="…or type a model ID manually" autocomplete="off" spellcheck="false">
+      <span class="field-hint" id="models-status">Models are fetched live from Anthropic, so retired IDs never go stale.</span>
+    </label>
+
+    <label class="field">
+      <span class="field-label">Who ChittiBabu thinks it is</span>
+      <textarea id="persona-input" rows="4" spellcheck="false"></textarea>
+      <span class="field-hint">Your résumé details are added automatically. Edit this to change tone or add standing instructions.</span>
+    </label>
+
+    <div class="field">
+      <span class="field-label">Data</span>
+      <div class="sheet-actions">
+        <button class="btn btn-ghost" id="btn-export" type="button">Export everything</button>
+        <button class="btn btn-ghost danger" id="btn-wipe" type="button">Delete all local data</button>
+      </div>
+      <span class="field-hint">Chat history, tasks and notes live only in this browser. Nothing is stored on a server.</span>
+    </div>
+  </div>
+
+  <div class="sheet-foot">
+    <button class="btn btn-primary" id="btn-save" type="button">Save</button>
+  </div>
+</div>
+
+<script src="chat.js"></script>
+</body>
+</html>
