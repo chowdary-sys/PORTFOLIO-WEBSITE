@@ -107,7 +107,7 @@
         <button class="send-btn" id="send" type="submit" aria-label="Send">↑</button>
       </form>
       <p class="composer-note">
-        Your key stays in this browser — stored in <code>localStorage</code> and sent only to your chosen provider. Press <kbd>Enter</kbd> to send, <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line.
+        Your key stays in this browser — stored in <code>localStorage</code> and sent only to the provider you pick, or to this site's own server when you're using its key. Press <kbd>Enter</kbd> to send, <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line.
       </p>
     </div>
   </main>
@@ -143,6 +143,13 @@
         — created on your own account at <span id="key-host">console.anthropic.com</span>. Stored in this browser only.
       </span>
       <span class="field-warning" id="key-warning" hidden></span>
+      <span class="field-note" id="key-mode" hidden></span>
+    </label>
+
+    <label class="field" id="code-field" hidden>
+      <span class="field-label">Access code</span>
+      <input type="password" id="code-input" placeholder="asked for once, then remembered" autocomplete="off" spellcheck="false">
+      <span class="field-hint">This deployment asks for a code before using its own API key. It's kept in this browser only.</span>
     </label>
 
     <label class="field">

@@ -560,6 +560,19 @@ body.chat-body { overflow: hidden; }
 }
 .field-warning[hidden] { display: none; }
 
+/* hosted-mode note — the same [hidden] trap applies here */
+.field-note {
+  display: block;
+  margin-top: 10px;
+  padding-left: 9px;
+  border-left: 2px solid rgba(94, 148, 138, 0.55);
+  font-size: 0.74rem;
+  line-height: 1.5;
+  color: var(--teal-bright);
+}
+.field-note[hidden] { display: none; }
+.field[hidden] { display: none; }
+
 /* provider switch */
 .provider-row { display: flex; gap: 6px; }
 .provider-btn {

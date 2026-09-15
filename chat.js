@@ -144,6 +144,7 @@ const emptyState = () => ({
   keys: perProvider(() => ""),
   models: perProvider(() => []),        // cached from each provider's /models
   selected: perProvider(() => ""),
+  accessCode: "",                        // only used when the deployment asks for one
   persona: DEFAULT_PERSONA,
   messages: [],
   tasks: [],
@@ -153,6 +154,17 @@ const emptyState = () => ({
 let state = load();
 let controller = null;   // in-flight request
 let streaming = false;
+
+// Hosted mode: filled in by probeServer() when /api/chat holds a server-side
+// key. Deliberately not persisted — it describes the deployment, not the user.
+const serverMode = {
+  checked: false,
+  available: false,
+  providers: [],
+  requiresCode: false,
+  maxTokens: null,
+  pinnedModel: ""
+};
 
 function load() {
   try {
@@ -171,6 +183,7 @@ function load() {
     if (saved.model && !merged.selected.anthropic) merged.selected.anthropic = saved.model;
 
     if (!PROVIDERS[merged.provider]) merged.provider = "anthropic";
+    if (typeof merged.accessCode !== "string") merged.accessCode = "";
     for (const id of Object.keys(PROVIDERS)) {
       if (!Array.isArray(merged.models[id])) merged.models[id] = [];
       if (typeof merged.keys[id] !== "string") merged.keys[id] = "";
@@ -213,6 +226,9 @@ const modelCustomEl = $("model-custom");
 const personaInputEl = $("persona-input");
 const modelsStatusEl = $("models-status");
 const providerRowEl = $("provider-row");
+const keyModeEl = $("key-mode");
+const codeFieldEl = $("code-field");
+const codeInputEl = $("code-input");
 const keyLabelEl = $("key-label");
 const keyLinkEl = $("key-link");
 const keyHostEl = $("key-host");
@@ -448,13 +464,16 @@ function addCopyButtons() {
 function renderWelcome() {
   const inner = ensureInner();
   const hasKey = !!activeKey();
+  const hosted = usingHostedKey();
+  const ready = hasKey || hosted;
   const p = providerOf();
   inner.innerHTML = `
     <div class="welcome">
-      <p class="eyebrow">// ${hasKey ? "ready when you are" : "one step to go"}</p>
-      <h2>Morning${hasKey ? "" : " — add your API key first"}.</h2>
-      ${hasKey
-        ? `<p>I'm ChittiBabu. Ask me anything, or start with one of these:</p>
+      <p class="eyebrow">// ${ready ? "ready when you are" : "one step to go"}</p>
+      <h2>Morning${ready ? "" : " — add your API key first"}.</h2>
+      ${ready
+        ? `${hosted ? `<p>Running on this site's ${p.label} key${serverMode.requiresCode ? " after your access code" : ""} — no key of your own needed.</p>` : ""}
+           <p>I'm ChittiBabu. Ask me anything, or start with one of these:</p>
            <p><strong>add task:</strong> finish the Phantom Guard write-up friday<br>
               <strong>/note</strong> lecture notes you want kept<br>
               <strong>/plan</strong> and I'll shape the day around your open tasks</p>`
@@ -622,15 +641,21 @@ function renderAll() {
 }
 
 function renderHeader() {
+  if (streaming) return;   // "thinking…" belongs to the turn in progress
+
   const p = providerOf();
   const model = activeModel();
-  const short = model ? model.replace(/^claude-/, "").replace(/^grok-/, "") : "no model";
-  if (!activeKey()) {
+  const hosted = usingHostedKey();
+  const short = model
+    ? model.replace(/^claude-/, "").replace(/^grok-/, "")
+    : (hosted ? "auto" : "no model");
+
+  if (!activeKey() && !serverHasProvider(state.provider)) {
     headStatusEl.textContent = `Add your ${p.label} API key to begin`;
     modelBadgeEl.textContent = "no key";
-  } else if (!streaming) {
-    headStatusEl.textContent = `${p.label} · ${short}`;
-    modelBadgeEl.textContent = short;
+  } else {
+    headStatusEl.textContent = `${p.label} · ${short} — ${hosted ? "site key" : "your key"}`;
+    modelBadgeEl.textContent = hosted ? "site key" : short;
   }
 }
 
@@ -798,6 +823,65 @@ function providerOf() { return PROVIDERS[state.provider] || PROVIDERS.anthropic;
 function activeKey() { return state.keys[state.provider] || ""; }
 function activeModel() { return (state.selected[state.provider] || "").trim(); }
 
+const serverHasProvider = (id) => serverMode.providers.some((p) => p.id === id);
+// A personal key always wins: it spends that user's quota, not the site owner's.
+const usingHostedKey = () => !activeKey() && serverHasProvider(state.provider);
+
+/* ------------------------------------------------------------
+   Hosted mode — the deployment holds the key, so visitors need none
+   ------------------------------------------------------------ */
+async function probeServer() {
+  try {
+    const res = await fetch("api/chat", { headers: { accept: "application/json" } });
+    if (!res.ok) return;
+    const info = await res.json();
+    if (!info || !Array.isArray(info.providers) || !info.providers.length) return;
+
+    serverMode.checked = true;
+    serverMode.available = true;
+    serverMode.providers = info.providers;
+    serverMode.requiresCode = !!info.requiresCode;
+    serverMode.maxTokens = typeof info.maxTokens === "number" ? info.maxTokens : null;
+    serverMode.pinnedModel = typeof info.model === "string" ? info.model : "";
+
+    // Nothing usable saved here, but the site hosts something — use it.
+    if (!activeKey() && !serverHasProvider(state.provider)) {
+      state.provider = serverMode.providers[0].id;
+      save();
+    }
+    if (!state.models[state.provider].length) await loadServerModels(state.provider);
+  } catch {
+    // No backend here — a static-only preview, or the file opened directly.
+    // Personal keys keep working exactly as before.
+  }
+
+  renderAll();
+  if (!state.messages.length) { streamEl.innerHTML = ""; renderWelcome(); }
+  renderSheet();
+}
+
+/** Model list, fetched by the server with its own key. */
+async function loadServerModels(providerId) {
+  try {
+    const res = await fetch(`api/chat?models=1&provider=${encodeURIComponent(providerId)}`);
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (!Array.isArray(data.models) || !data.models.length) return false;
+
+    state.models[providerId] = data.models;
+    if (!state.selected[providerId]) {
+      // honour the deployment's pinned model when it exists in this list
+      const pinned = serverMode.pinnedModel;
+      const match = pinned && data.models.some((m) => m.id === pinned);
+      state.selected[providerId] = match ? pinned : data.models[0].id;
+    }
+    save();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function buildSystemPrompt() {
   const open = openTasks();
   const overdue = open.filter((t) => t.due && t.due < todayIso());
@@ -839,26 +923,48 @@ function buildApiMessages() {
 
 async function sendToModel(userText, onText) {
   const p = providerOf();
+  const system = buildSystemPrompt();
   const history = buildApiMessages();
   // The newest user turn is appended by the caller; guard against doubling up.
   if (!history.length || history[history.length - 1].content !== userText) {
     history.push({ role: "user", content: userText });
   }
 
-  controller = new AbortController();
-  const res = await fetch(p.endpoint, {
-    method: "POST",
-    signal: controller.signal,
-    headers: { "content-type": "application/json", ...p.headers(activeKey()) },
-    body: JSON.stringify(p.body({
-      model: activeModel(),
-      system: buildSystemPrompt(),
-      messages: history,
-      maxTokens: MAX_TOKENS
-    }))
-  });
+  const hosted = usingHostedKey();
+  const maxTokens = hosted && serverMode.maxTokens
+    ? Math.min(MAX_TOKENS, serverMode.maxTokens)
+    : MAX_TOKENS;
 
-  if (!res.ok) throw new Error(await describeError(res, state.provider));
+  controller = new AbortController();
+  const res = hosted
+    ? await fetch("api/chat", {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "content-type": "application/json",
+          "x-chittibabu-code": state.accessCode || ""
+        },
+        body: JSON.stringify({
+          provider: state.provider,
+          model: activeModel(),
+          system,
+          messages: history,
+          maxTokens
+        })
+      })
+    : await fetch(p.endpoint, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "content-type": "application/json", ...p.headers(activeKey()) },
+        body: JSON.stringify(p.body({
+          model: activeModel(),
+          system,
+          messages: history,
+          maxTokens
+        }))
+      });
+
+  if (!res.ok) throw await requestError(res, hosted);
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -892,6 +998,24 @@ async function sendToModel(userText, onText) {
     }
   }
   return full;
+}
+
+// Failures from /api/chat come back as { error, kind } rather than a provider body.
+async function requestError(res, hosted) {
+  if (!hosted) return new Error(await describeError(res, state.provider));
+
+  let message = `The assistant's server returned ${res.status}.`;
+  let kind = "";
+  try {
+    const body = await res.json();
+    if (body && typeof body.error === "string") message = body.error;
+    kind = (body && body.kind) || "";
+  } catch {
+    // keep the generic message
+  }
+  const err = new Error(message);
+  if (kind === "code_required") err.codeRequired = true;
+  return err;
 }
 
 async function describeError(res, providerId) {
@@ -949,12 +1073,15 @@ function submit() {
 
 async function runTurn(userText) {
   const p = providerOf();
-  if (!activeKey()) {
-    addMessageEl("error", `I need a ${p.label} API key first — open Settings (bottom-left) and paste one. Tasks, notes and /commands work right now without it.`);
+  if (!activeKey() && !serverHasProvider(state.provider)) {
+    addMessageEl("error", serverMode.available
+      ? `This site doesn't host ${p.label}, and you haven't saved your own key for it. Open Settings to switch to a provider this site runs, or paste a key of your own.`
+      : `I need a ${p.label} API key first — open Settings (bottom-left) and paste one. Tasks, notes and /commands work right now without it.`);
     openSheet();
     return;
   }
-  if (!activeModel()) {
+  // In hosted mode the server can choose a model, so a missing selection isn't fatal.
+  if (!activeModel() && !usingHostedKey()) {
     addMessageEl("error", "No model selected. Open Settings, click “Load models”, and pick one.");
     openSheet();
     return;
@@ -994,6 +1121,7 @@ async function runTurn(userText) {
       addMessageEl("assistant", "_Stopped._");
     } else {
       addMessageEl("error", (err && err.message) || "Something went wrong.");
+      if (err && err.codeRequired) openSheet();
     }
   } finally {
     setStreaming(false);
@@ -1124,6 +1252,18 @@ function renderSheet() {
   keyHostEl.textContent = p.keyHost;
   showKeyWarning(keyShapeWarning(keyInputEl.value, sheetProvider));
 
+  // Hosted mode makes the key field optional, and says which key gets spent.
+  const hosted = serverHasProvider(sheetProvider);
+  keyModeEl.hidden = !hosted;
+  keyModeEl.textContent = hosted
+    ? (state.keys[sheetProvider]
+        ? `This site also provides its own ${p.label} key. Yours takes precedence while it's saved here.`
+        : `Leave this blank — this site supplies its own ${p.label} key, so visitors don't need one.`)
+    : "";
+
+  codeFieldEl.hidden = !serverMode.requiresCode;
+  codeInputEl.value = state.accessCode || "";
+
   personaInputEl.value = state.persona || DEFAULT_PERSONA;
   modelCustomEl.value = "";
   modelCustomEl.placeholder = "…or type a model ID manually";
@@ -1133,7 +1273,10 @@ function renderSheet() {
   fillModelSelect();
 
   // fetch the list once per provider — after that the cache is used
-  if (!state.models[sheetProvider].length && state.keys[sheetProvider]) loadModels(true);
+  if (!state.models[sheetProvider].length &&
+      (state.keys[sheetProvider] || serverHasProvider(sheetProvider))) {
+    loadModels(true);
+  }
 }
 
 // Catches the classic mix-up: a Groq key (gsk_…) pasted into the Grok field, or
@@ -1212,10 +1355,24 @@ $("btn-load-models").addEventListener("click", () => loadModels(false));
 async function loadModels(silent) {
   const p = PROVIDERS[sheetProvider];
   const key = keyInputEl.value.trim() || state.keys[sheetProvider];
-  if (!key) {
+  const hosted = !key && serverHasProvider(sheetProvider);
+
+  if (!key && !hosted) {
     modelsStatusEl.textContent = "Paste a key first, then load the list.";
     return;
   }
+
+  if (hosted) {
+    modelsStatusEl.textContent = `Loading ${p.label} models from this site…`;
+    const loaded = await loadServerModels(sheetProvider);
+    fillModelSelect();
+    modelsStatusEl.textContent = loaded
+      ? `${state.models[sheetProvider].length} ${p.label} models loaded from this site's key.`
+      : `Couldn't load the list — type a model ID manually below.`;
+    renderHeader();
+    return;
+  }
+
   modelsStatusEl.textContent = `Loading ${p.label} models…`;
   try {
     const res = await fetch(p.modelsUrl, {
@@ -1251,6 +1408,7 @@ async function loadModels(silent) {
 
 $("btn-save").addEventListener("click", () => {
   state.keys[sheetProvider] = keyInputEl.value.trim();
+  state.accessCode = codeInputEl.value.trim();
   state.persona = personaInputEl.value.trim() || DEFAULT_PERSONA;
 
   const custom = modelCustomEl.value.trim();
@@ -1299,3 +1457,4 @@ renderAll();
 renderConversation();
 resizeInput();
 inputEl.focus();
+probeServer();   // upgrades to hosted mode when the deployment supplies a key

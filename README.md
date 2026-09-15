@@ -11,11 +11,15 @@ A single-page portfolio site built from your resume. Plain HTML/CSS/JS — no bu
 
 ## ChittiBabu — your daily assistant
 
-Open `chat.html` (linked from the nav as *Assistant*). It's a chat app that runs entirely in your
-browser with no backend: your API key is stored in `localStorage` and sent only to whichever provider
-you pick.
+Open `chat.html` (linked from the nav as *Assistant*). It works two ways:
 
-**Providers** — both are called straight from the page with your own key. Grab one here:
+- **Your own key (default).** Stored in `localStorage` and sent straight from the browser to the provider
+  you pick. Needs no backend at all.
+- **The deployment's key (hosted mode).** If `api/chat.js` has a key configured, visitors need none of
+  their own. A personal key always takes precedence over the hosted one, so bringing your own never spends
+  the site's quota.
+
+**Providers** — grab a key here if you're supplying your own:
 
 | Provider | Get a key | Key looks like | Models listed from |
 | --- | --- | --- | --- |
@@ -42,10 +46,45 @@ field.
 - Everything persists in the browser: chat history, tasks with due dates, and notes.
 - **Export everything** in Settings dumps the whole workspace as JSON.
 
-**Caveat worth knowing:** this is bring-your-own-key. Anyone with access to your browser profile can read
-the key from `localStorage`, so don't use it on a shared machine. If you ever want ChittiBabu visible to
-visitors, the key has to move server-side (a Vercel serverless function) — swap the `fetch` in `chat.js`
-for a call to your own `/api/chat`, and the rest of the app works unchanged.
+**Caveat worth knowing:** with your own key, anyone with access to your browser profile can read it from
+`localStorage` — fine on your own machine, not on a shared one. That's exactly why the hosted path exists.
+
+## Hosted mode — visitors use ChittiBabu without a key
+
+`api/chat.js` is a Vercel **Edge Function** that keeps the key server-side. It pipes the provider's SSE
+stream through untouched, so the browser parses exactly the same events it does when calling a provider
+directly. `chat.js` probes `GET /api/chat` on load: if a key is configured it upgrades to hosted mode,
+picks a model itself, and the key field becomes optional.
+
+**Turn it on** — Vercel → your project → *Settings → Environment Variables*, add any **one** of these, then
+redeploy (or just push):
+
+| Variable | Effect |
+| --- | --- |
+| `ANTHROPIC_API_KEY` | visitors can use Claude |
+| `XAI_API_KEY` | visitors can use Grok |
+| `GROQ_API_KEY` | visitors can use Groq |
+| `CHITTIBABU_ACCESS_CODE` | optional — visitors must enter this code once before the site's key is used |
+| `CHITTIBABU_MODEL` | optional — pin a model (e.g. a cheap one) instead of letting it pick the newest |
+| `CHITTIBABU_MAX_TOKENS` | optional — output cap per reply (default `1024`, max `4096`) |
+
+Until one of the three key variables is set, `/api/chat` reports no providers and the app quietly stays
+bring-your-own-key — so nothing changes until you decide it should.
+
+**Endpoints:** `GET /api/chat` is the capability probe, `GET /api/chat?models=1&provider=…` proxies the
+model list, `POST /api/chat` streams a completion.
+
+**Be honest about the cost.** A public endpoint can be spent by strangers — there's no login. What's built
+in: a per-reply output cap, a 20-message / 12,000-character request limit, request bodies rebuilt
+server-side so malformed input is dropped, and a per-IP throttle of 20 requests / 10 minutes. That throttle
+lives in memory, so it only covers one warm instance — **it's a speed bump, not a wall.** The real
+protection is a hard spending limit set at the provider, plus `CHITTIBABU_ACCESS_CODE` if you don't want it
+open to the world. Watch usage at [console.anthropic.com](https://console.anthropic.com),
+[console.x.ai](https://console.x.ai) or [console.groq.com](https://console.groq.com).
+
+**Local development:** `npx vercel dev` serves the static files *and* `/api/chat` locally, reading
+`.env.local` (gitignored). With a plain static server like `python -m http.server`, `/api/chat` 404s, the
+probe fails silently and the app falls back to personal keys.
 
 **On browser access:** Anthropic blocks cross-origin calls unless the request carries the
 `anthropic-dangerous-direct-browser-access: true` header, which `chat.js` sends for Claude. xAI needs no

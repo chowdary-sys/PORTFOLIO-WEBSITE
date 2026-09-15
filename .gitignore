@@ -1,2 +1,4 @@
 .vercel
 .freebuff
+.env*.local
+.env
